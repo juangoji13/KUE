@@ -9,12 +9,12 @@ interface DualWaveformStripProps {
 }
 
 export function DualWaveformStrip({ decks, deckCount, onSeek }: DualWaveformStripProps) {
-  const activeIds: DeckId[] = deckCount === 4 ? ['A', 'B', 'C', 'D'] : ['A', 'B'];
+  const rows: DeckId[] = deckCount === 4 ? ['A', 'B', 'C', 'D'] : ['A', 'B'];
 
   return (
     <section className="bg-[#141416] border border-[#242428] rounded px-2.5 py-2 flex flex-col gap-1.5">
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-        {activeIds.map((id) => {
+      <div className={deckCount === 4 ? 'grid grid-cols-1 lg:grid-cols-2 gap-1.5' : 'flex flex-col gap-1.5'}>
+        {rows.map((id) => {
           const d = decks[id];
           return (
             <div key={id} className="flex items-center gap-2">

@@ -9,6 +9,7 @@ interface CenterMixerProps {
   crossfader: number;
   crossfaderCurve: CrossfaderCurve;
   meter: MasterMeter;
+  channelLevels?: Partial<Record<DeckId, number>>;
   onEqChange: (id: DeckId, band: 'eqLow' | 'eqMid' | 'eqHigh', val: number) => void;
   onToggleKill: (id: DeckId, band: 'killLow' | 'killMid' | 'killHigh') => void;
   onFilterChange: (id: DeckId, val: number) => void;
@@ -23,6 +24,7 @@ export function CenterMixer({
   crossfader,
   crossfaderCurve,
   meter,
+  channelLevels = {},
   onEqChange,
   onToggleKill,
   onFilterChange,
@@ -75,22 +77,33 @@ export function CenterMixer({
           </div>
         ))}
 
-        {/* Vertical Channel Volume Fader */}
-        <div className="flex flex-col items-center gap-1 py-1">
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.01}
-            value={d.volume}
-            onChange={(e) => onVolumeChange(id, Number(e.target.value))}
-            aria-label={`Fader Canal ${id}`}
-            style={{ writingMode: 'vertical-lr', direction: 'rtl' }}
-            className="h-24 w-4 accent-[#F5F5F7] cursor-pointer"
-          />
-          <span className="text-[9px] font-mono-tabular text-[#8E8E93]">
-            {Math.round(d.volume * 100)}
-          </span>
+        {/* Vertical Channel Volume Fader + Per-Channel Level Bar */}
+        <div className="flex items-center gap-1.5 py-1">
+          <div className="w-1.5 h-24 bg-[#141416] border border-[#242428] rounded overflow-hidden flex flex-col justify-end">
+            <div
+              className="w-full transition-all duration-75"
+              style={{
+                height: `${Math.min(100, Math.round((channelLevels[id] ?? 0) * 100))}%`,
+                backgroundColor: accent,
+              }}
+            />
+          </div>
+          <div className="flex flex-col items-center gap-1">
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.01}
+              value={d.volume}
+              onChange={(e) => onVolumeChange(id, Number(e.target.value))}
+              aria-label={`Fader Canal ${id}`}
+              style={{ writingMode: 'vertical-lr', direction: 'rtl' }}
+              className="h-24 w-4 accent-[#F5F5F7] cursor-pointer"
+            />
+            <span className="text-[9px] font-mono-tabular text-[#8E8E93]">
+              {Math.round(d.volume * 100)}
+            </span>
+          </div>
         </div>
 
         <RotaryKnob

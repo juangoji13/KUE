@@ -1,5 +1,15 @@
 import { motion } from 'motion/react';
-import { Disc3, Lock, Pause, Play, Repeat, Sliders, Sparkles } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Disc3,
+  Lock,
+  Pause,
+  Play,
+  Repeat,
+  Sliders,
+  Sparkles,
+} from 'lucide-react';
 import { calculateEffectiveBpm, formatTabularTime } from '../audio/bpm';
 import type { DeckState, StemGains } from '../audio/engine';
 import type { HotCueRecord } from '../storage/persistence';
@@ -23,6 +33,7 @@ const STEM_LABELS: { key: keyof StemGains; label: string }[] = [
 interface ProDeckUnitProps {
   deck: DeckState;
   side: 'left' | 'right';
+  expanded?: boolean;
   hotCues: HotCueRecord[];
   activeLoop: { startSec: number; endSec: number; beats: number } | null;
   harmonicMatch: boolean;
@@ -31,6 +42,7 @@ interface ProDeckUnitProps {
   onTogglePlay: () => void;
   onCue: () => void;
   onSync: () => void;
+  onNudge: (deltaSec: number) => void;
   onPitchChange: (pitch: number) => void;
   onToggleKeyLock: () => void;
   onTriggerHotCue: (slot: number) => void;
@@ -38,11 +50,13 @@ interface ProDeckUnitProps {
   onToggleStems: () => void;
   onStemGainChange: (band: keyof StemGains, val: number) => void;
   onLoadDemo: () => void;
+  onDropTrack?: (payload: string) => void;
 }
 
 export function ProDeckUnit({
   deck,
   side,
+  expanded = false,
   hotCues,
   activeLoop,
   harmonicMatch,
@@ -51,6 +65,7 @@ export function ProDeckUnit({
   onTogglePlay,
   onCue,
   onSync,
+  onNudge,
   onPitchChange,
   onToggleKeyLock,
   onTriggerHotCue,
@@ -58,21 +73,24 @@ export function ProDeckUnit({
   onToggleStems,
   onStemGainChange,
   onLoadDemo,
+  onDropTrack,
 }: ProDeckUnitProps) {
   const accent = DECK_ACCENT[deck.id];
   const effectiveBpm = calculateEffectiveBpm(deck.bpm, deck.pitchPercent);
   const remainingSec = Math.max(0, deck.durationSec - deck.currentTimeSec);
+  const progressPct =
+    deck.durationSec > 0 ? Math.min(100, (deck.currentTimeSec / deck.durationSec) * 100) : 0;
 
   const InfoPanel = (
-    <div className="flex-1 min-w-0 flex flex-col justify-between gap-2 bg-[#0B0B0C] border border-[#242428] rounded p-2.5">
+    <div className="flex-1 min-w-0 flex flex-col justify-between gap-2.5 bg-[#0B0B0C] border border-[#242428] rounded p-3">
       {/* Track Metadata & BPM */}
       <div className="flex items-start justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="w-10 h-10 rounded bg-[#141416] border border-[#242428] flex items-center justify-center shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-11 h-11 rounded bg-[#141416] border border-[#242428] flex items-center justify-center shrink-0">
             <Disc3 className="w-5 h-5" style={{ color: deck.title ? accent : '#8E8E93' }} />
           </div>
           <div className="min-w-0">
-            <div className="text-xs font-semibold text-[#F5F5F7] truncate">
+            <div className="text-xs sm:text-sm font-semibold text-[#F5F5F7] truncate">
               {deck.title || `Arrastra o carga tema en Deck ${deck.id}`}
             </div>
             <div className="text-[11px] text-[#8E8E93] truncate">
@@ -93,14 +111,26 @@ export function ProDeckUnit({
         </div>
 
         <div className="text-right shrink-0">
-          <div className="font-mono-tabular text-base font-bold leading-none" style={{ color: accent }}>
+          <div className="font-mono-tabular text-lg font-bold leading-none" style={{ color: accent }}>
             {effectiveBpm.toFixed(2)}
           </div>
           <div className="text-[9px] uppercase tracking-wider text-[#8E8E93] mt-0.5">BPM</div>
         </div>
       </div>
 
-      {/* Loops & Stems Row */}
+      {/* Mini Progress Scrubber in Expanded 2-Deck Mode */}
+      {expanded && (
+        <div className="space-y-1">
+          <div className="h-1.5 bg-[#141416] border border-[#242428] rounded overflow-hidden">
+            <div
+              className="h-full transition-all duration-75"
+              style={{ width: `${progressPct}%`, backgroundColor: accent }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Loops, Beat-Nudge & Stems Row */}
       <div className="flex flex-wrap items-center justify-between gap-1.5">
         <div className="flex items-center gap-1">
           <Repeat className="w-3 h-3 text-[#8E8E93]" />
@@ -111,7 +141,7 @@ export function ProDeckUnit({
                 key={b.label}
                 type="button"
                 onClick={() => onToggleLoop(b.value)}
-                className={`h-6 px-1.5 rounded border text-[10px] font-mono-tabular cursor-pointer ${
+                className={`h-7 px-2 rounded border text-[10px] font-mono-tabular cursor-pointer ${
                   active
                     ? 'border-[#10B981] bg-[#10B981]/15 text-[#10B981]'
                     : 'border-[#242428] bg-[#141416] text-[#8E8E93] hover:text-[#F5F5F7]'
@@ -126,21 +156,37 @@ export function ProDeckUnit({
         <div className="flex items-center gap-1">
           <button
             type="button"
+            onClick={() => onNudge(-0.5)}
+            className="h-7 px-1.5 rounded border border-[#242428] bg-[#141416] text-[#8E8E93] hover:text-[#F5F5F7] cursor-pointer"
+            title="Atrasar 0.5s"
+          >
+            <ChevronLeft className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onNudge(0.5)}
+            className="h-7 px-1.5 rounded border border-[#242428] bg-[#141416] text-[#8E8E93] hover:text-[#F5F5F7] cursor-pointer"
+            title="Adelantar 0.5s"
+          >
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
             onClick={onToggleStems}
-            className={`h-6 px-2 rounded border text-[10px] font-medium flex items-center gap-1 cursor-pointer ${
+            className={`h-7 px-2.5 rounded border text-[10px] font-medium flex items-center gap-1 cursor-pointer ${
               deck.stemsActive
                 ? 'border-[#F5F5F7] bg-[#1B1B1F] text-[#F5F5F7]'
                 : 'border-[#242428] bg-[#141416] text-[#8E8E93] hover:text-[#F5F5F7]'
             }`}
           >
-            <Sliders className="w-2.5 h-2.5" />
+            <Sliders className="w-3 h-3" />
             Stems
           </button>
           {!deck.title && (
             <button
               type="button"
               onClick={onLoadDemo}
-              className="h-6 px-2 rounded border border-[#242428] bg-[#1B1B1F] text-[10px] text-[#F5F5F7] cursor-pointer"
+              className="h-7 px-2.5 rounded border border-[#242428] bg-[#1B1B1F] text-[10px] text-[#F5F5F7] cursor-pointer"
             >
               Demo
             </button>
@@ -148,29 +194,29 @@ export function ProDeckUnit({
         </div>
       </div>
 
-      {/* Stems 4-Band Mini Bar (if active or processing) */}
+      {/* Stems 4-Band Panel */}
       {(deck.stemsActive || (stemProgress !== null && stemProgress < 100)) && (
-        <div className="bg-[#141416] border border-[#242428] rounded p-1.5">
+        <div className="bg-[#141416] border border-[#242428] rounded p-2">
           {stemProgress !== null && stemProgress < 100 ? (
             <div className="space-y-1">
               <div className="flex justify-between text-[10px] text-[#8E8E93]">
                 <span>Separando Stems…</span>
                 <span className="font-mono-tabular">{stemProgress}%</span>
               </div>
-              <div className="h-1 bg-[#0B0B0C] rounded overflow-hidden">
+              <div className="h-1.5 bg-[#0B0B0C] rounded overflow-hidden">
                 <div className="h-full" style={{ width: `${stemProgress}%`, backgroundColor: accent }} />
               </div>
             </div>
           ) : (
-            <div className="grid grid-cols-4 gap-1">
+            <div className="grid grid-cols-4 gap-1.5">
               {STEM_LABELS.map(({ key, label }) => {
                 const gain = deck.stems[key];
                 return (
-                  <div key={key} className="flex flex-col gap-0.5">
+                  <div key={key} className="flex flex-col gap-1">
                     <button
                       type="button"
                       onClick={() => onStemGainChange(key, gain > 0 ? 0 : 1)}
-                      className={`h-5 rounded text-[9px] font-medium border cursor-pointer ${
+                      className={`h-6 rounded text-[10px] font-medium border cursor-pointer ${
                         gain > 0
                           ? 'bg-[#1B1B1F] text-[#F5F5F7] border-[#3A3A40]'
                           : 'bg-[#0B0B0C] text-[#8E8E93] border-[#242428]'
@@ -195,8 +241,8 @@ export function ProDeckUnit({
         </div>
       )}
 
-      {/* 8 Hot Cues Row */}
-      <div className="grid grid-cols-8 gap-1">
+      {/* Hot Cues: 2x4 Performance Pads in 2-Deck mode, 1x8 in 4-Deck mode */}
+      <div className={expanded ? 'grid grid-cols-4 gap-1.5' : 'grid grid-cols-8 gap-1'}>
         {[1, 2, 3, 4, 5, 6, 7, 8].map((slot) => {
           const cue = hotCues.find((c) => c.slot === slot);
           return (
@@ -204,7 +250,9 @@ export function ProDeckUnit({
               key={slot}
               type="button"
               onClick={() => onTriggerHotCue(slot)}
-              className="h-6 rounded border text-[10px] font-mono-tabular font-semibold cursor-pointer"
+              className={`${
+                expanded ? 'h-9' : 'h-6'
+              } rounded border text-[11px] font-mono-tabular font-semibold cursor-pointer transition-colors`}
               style={{
                 borderColor: cue ? accent : '#242428',
                 backgroundColor: cue ? '#1B1B1F' : '#141416',
@@ -212,7 +260,7 @@ export function ProDeckUnit({
               }}
               title={cue ? `Cue ${slot}: ${formatTabularTime(cue.positionSec)}` : `Fijar Cue ${slot}`}
             >
-              {slot}
+              {expanded ? `CUE ${slot}` : slot}
             </button>
           );
         })}
@@ -221,9 +269,16 @@ export function ProDeckUnit({
   );
 
   const JogAndTransportPanel = (
-    <div className="w-[178px] shrink-0 bg-[#0B0B0C] border border-[#242428] rounded p-2 flex flex-col items-center justify-between gap-2">
+    <div
+      className={`${
+        expanded ? 'w-[210px]' : 'w-[178px]'
+      } shrink-0 bg-[#0B0B0C] border border-[#242428] rounded p-2.5 flex flex-col items-center justify-between gap-2`}
+    >
       <div className="w-full flex items-center justify-between text-[10px] font-mono-tabular">
-        <span className="px-1.5 py-0.5 rounded bg-[#141416] border border-[#242428] font-bold" style={{ color: accent }}>
+        <span
+          className="px-1.5 py-0.5 rounded bg-[#141416] border border-[#242428] font-bold"
+          style={{ color: accent }}
+        >
           DECK {deck.id}
         </span>
         <span className="text-[#8E8E93]">
@@ -233,9 +288,12 @@ export function ProDeckUnit({
       </div>
 
       {/* Platter + Vertical Pitch */}
-      <div className={`flex items-center gap-2 ${side === 'right' ? 'flex-row-reverse' : ''}`}>
-        {/* Jog Platter */}
-        <div className="relative w-24 h-24 rounded-full border-2 border-[#242428] bg-[#141416] flex items-center justify-center shadow-inner">
+      <div className={`flex items-center gap-3 ${side === 'right' ? 'flex-row-reverse' : ''}`}>
+        <div
+          className={`${
+            expanded ? 'w-32 h-32' : 'w-24 h-24'
+          } rounded-full border-2 border-[#242428] bg-[#141416] flex items-center justify-center shadow-inner`}
+        >
           <motion.div
             animate={{ rotate: deck.isPlaying ? 360 : 0 }}
             transition={
@@ -243,21 +301,23 @@ export function ProDeckUnit({
                 ? { repeat: Infinity, duration: 1.8, ease: 'linear' }
                 : { duration: 0.25 }
             }
-            className="w-20 h-20 rounded-full border border-[#3A3A40] flex items-center justify-center relative"
+            className={`${
+              expanded ? 'w-26 h-26' : 'w-20 h-20'
+            } rounded-full border border-[#3A3A40] flex items-center justify-center relative`}
           >
-            <div className="w-7 h-7 rounded-full border border-[#242428] bg-[#0B0B0C] flex items-center justify-center">
-              <span className="w-2 h-2 rounded-full" style={{ backgroundColor: accent }} />
+            <div className="w-8 h-8 rounded-full border border-[#242428] bg-[#0B0B0C] flex items-center justify-center">
+              <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: accent }} />
             </div>
-            {/* Needle marker */}
             <span
-              className="absolute top-1 left-1/2 -translate-x-1/2 w-0.5 h-6 rounded-full"
+              className={`absolute top-1 left-1/2 -translate-x-1/2 w-0.5 ${
+                expanded ? 'h-8' : 'h-6'
+              } rounded-full`}
               style={{ backgroundColor: accent }}
             />
           </motion.div>
         </div>
 
-        {/* Pitch Slider */}
-        <div className="flex flex-col items-center gap-1">
+        <div className="flex flex-col items-center gap-1.5">
           <input
             type="range"
             min={-16}
@@ -268,12 +328,12 @@ export function ProDeckUnit({
             onDoubleClick={() => onPitchChange(0)}
             aria-label={`Pitch Deck ${deck.id}`}
             style={{ writingMode: 'vertical-lr', direction: 'rtl' }}
-            className="h-20 w-4 accent-[#F5F5F7] cursor-pointer"
+            className={`${expanded ? 'h-28' : 'h-20'} w-4 accent-[#F5F5F7] cursor-pointer`}
           />
           <button
             type="button"
             onClick={onToggleKeyLock}
-            className={`px-1 py-0.5 rounded border text-[9px] cursor-pointer ${
+            className={`px-1.5 py-0.5 rounded border text-[9px] cursor-pointer ${
               deck.keyLock ? 'border-[#10B981] text-[#10B981]' : 'border-[#242428] text-[#8E8E93]'
             }`}
             title="Key Lock"
@@ -284,18 +344,18 @@ export function ProDeckUnit({
       </div>
 
       {/* CUE / PLAY / SYNC */}
-      <div className="w-full grid grid-cols-3 gap-1">
+      <div className="w-full grid grid-cols-3 gap-1.5">
         <button
           type="button"
           onClick={onCue}
-          className="h-7 rounded border border-[#242428] bg-[#141416] hover:border-[#F59E0B] text-[10px] font-bold text-[#F5F5F7] cursor-pointer"
+          className="h-8 rounded border border-[#242428] bg-[#141416] hover:border-[#F59E0B] text-[10px] font-bold text-[#F5F5F7] cursor-pointer"
         >
           CUE
         </button>
         <button
           type="button"
           onClick={onTogglePlay}
-          className="h-7 rounded border bg-[#1B1B1F] text-[10px] font-bold flex items-center justify-center cursor-pointer"
+          className="h-8 rounded border bg-[#1B1B1F] text-[10px] font-bold flex items-center justify-center cursor-pointer"
           style={{
             borderColor: deck.isPlaying ? accent : '#242428',
             color: deck.isPlaying ? accent : '#F5F5F7',
@@ -306,7 +366,7 @@ export function ProDeckUnit({
         <button
           type="button"
           onClick={onSync}
-          className="h-7 rounded border border-[#242428] bg-[#141416] hover:border-[#10B981] text-[10px] font-bold text-[#10B981] cursor-pointer"
+          className="h-8 rounded border border-[#242428] bg-[#141416] hover:border-[#10B981] text-[10px] font-bold text-[#10B981] cursor-pointer"
         >
           SYNC
         </button>
@@ -315,7 +375,17 @@ export function ProDeckUnit({
   );
 
   return (
-    <div className="bg-[#141416] border border-[#242428] rounded p-2 flex gap-2 items-stretch">
+    <div
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        const raw = e.dataTransfer.getData('application/kue-track');
+        if (raw && onDropTrack) onDropTrack(raw);
+      }}
+      className={`bg-[#141416] border border-[#242428] rounded p-2 flex flex-col sm:flex-row gap-2 items-stretch ${
+        expanded ? 'h-full' : ''
+      }`}
+    >
       {side === 'left' ? (
         <>
           {InfoPanel}
