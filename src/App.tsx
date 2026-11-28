@@ -101,6 +101,7 @@ export default function App() {
   const [isRecording, setIsRecording] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
   const [meter, setMeter] = useState<MasterMeter>({ peak: 0, rms: 0, clipping: false });
+  const [channelLevels, setChannelLevels] = useState<Partial<Record<DeckId, number>>>({});
 
   const [bindings, setBindings] = useState<KeyBindingRecord[]>(() => getDefaultKeyBindings());
   const [cacheStats, setCacheStats] = useState<CacheStats>({
@@ -147,6 +148,12 @@ export default function App() {
   useEffect(() => {
     let rafId = 0;
     const tick = () => {
+      const levels: Partial<Record<DeckId, number>> = {};
+      (['A', 'B', 'C', 'D'] as DeckId[]).forEach((id) => {
+        levels[id] = audioEngine.getDeckLevel(id);
+      });
+      setChannelLevels(levels);
+
       setDecks((prev) => {
         let changed = false;
         const next = { ...prev };
@@ -355,6 +362,7 @@ export default function App() {
         key={id}
         deck={d}
         side={side}
+        expanded={deckCount === 2}
         hotCues={hotCuesByDeck[id]}
         activeLoop={loopsByDeck[id]}
         harmonicMatch={harmonicMatch}
@@ -367,6 +375,11 @@ export default function App() {
           setDecks((p) => ({ ...p, [id]: { ...p[id], isPlaying: false, currentTimeSec: 0 } }));
         }}
         onSync={() => syncDeck(id)}
+        onNudge={(deltaSec) => {
+          const nextTime = Math.max(0, Math.min(d.durationSec, d.currentTimeSec + deltaSec));
+          audioEngine.seek(id, nextTime, d.isPlaying, d.pitchPercent);
+          setDecks((p) => ({ ...p, [id]: { ...p[id], currentTimeSec: nextTime } }));
+        }}
         onPitchChange={(pitch) => {
           audioEngine.setDeckPitch(id, pitch, d.keyLock);
           setDecks((p) => ({ ...p, [id]: { ...p[id], pitchPercent: pitch } }));
@@ -416,6 +429,7 @@ export default function App() {
         }}
         onToggleStems={() => {
           if (d.stemsActive) {
+            audioEngine.setDeckStems(id, false, d.stems);
             setDecks((p) => ({ ...p, [id]: { ...p[id], stemsActive: false } }));
             setStemProgress((p) => ({ ...p, [id]: null }));
             return;
@@ -425,17 +439,28 @@ export default function App() {
             (pct) => setStemProgress((p) => ({ ...p, [id]: pct })),
             () => {
               setStemProgress((p) => ({ ...p, [id]: 100 }));
+              audioEngine.setDeckStems(id, true, d.stems);
               setDecks((p) => ({ ...p, [id]: { ...p[id], stemsActive: true } }));
             }
           );
         }}
         onStemGainChange={(band: keyof StemGains, val: number) => {
+          const nextStems = { ...d.stems, [band]: val };
+          audioEngine.setDeckStems(id, d.stemsActive, nextStems);
           setDecks((p) => ({
             ...p,
-            [id]: { ...p[id], stems: { ...p[id].stems, [band]: val } },
+            [id]: { ...p[id], stems: nextStems },
           }));
         }}
         onLoadDemo={() => void loadTrackToDeck(id, DEMO_CRATE[demoIdx % DEMO_CRATE.length])}
+        onDropTrack={(raw) => {
+          try {
+            const track = JSON.parse(raw) as TrackSearchResult;
+            void loadTrackToDeck(id, track);
+          } catch {
+            // ignore invalid drag payload
+          }
+        }}
       />
     );
   };
@@ -533,7 +558,7 @@ export default function App() {
               {/* 3-Column Pro Console: Left Decks | Center Mixer | Right Decks */}
               <div className="grid grid-cols-1 xl:grid-cols-[1fr_auto_1fr] gap-2 items-stretch">
                 {/* Left Decks (A, C) */}
-                <div className="flex flex-col gap-2">
+                <div className="flex flex-col gap-2 h-full">
                   {renderDeck('A', 'left', 0)}
                   {deckCount === 4 && renderDeck('C', 'left', 2)}
                 </div>
@@ -545,6 +570,7 @@ export default function App() {
                   crossfader={crossfader}
                   crossfaderCurve={crossfaderCurve}
                   meter={meter}
+                  channelLevels={channelLevels}
                   onEqChange={(id, band, val) => {
                     const d = decks[id];
                     const updated = { ...d, [band]: val };
@@ -589,7 +615,7 @@ export default function App() {
                 />
 
                 {/* Right Decks (B, D) */}
-                <div className="flex flex-col gap-2">
+                <div className="flex flex-col gap-2 h-full">
                   {renderDeck('B', 'right', 1)}
                   {deckCount === 4 && renderDeck('D', 'right', 3)}
                 </div>
