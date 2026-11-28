@@ -49,19 +49,30 @@ export async function searchYoutubeTracks(query: string): Promise<TrackSearchRes
 
   if (isTauriRuntime()) {
     const { invoke } = await import('@tauri-apps/api/core');
-    const raw = await invoke<unknown>('search_youtube', { query, limit: 10 });
+    const raw = await invoke<unknown>('search_youtube', { query, limit: 12 });
     return parseYoutubeResults(raw);
   }
 
-  // Web preview fallback filters curated demo crate
-  const q = query.toLowerCase();
-  const filtered = DEMO_CRATE.filter(
-    (t) => t.title.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q)
-  );
-  return filtered.length > 0 ? filtered : DEMO_CRATE;
+  // Vercel Serverless Edge API route for Web version
+  try {
+    const res = await fetch(`/api/youtube-search?q=${encodeURIComponent(query)}`);
+    if (res.ok) {
+      const raw = (await res.json()) as unknown;
+      const parsed = parseYoutubeResults(raw);
+      if (parsed.length > 0) return parsed;
+    }
+  } catch {
+    // fallback below if running offline or local vite without vercel dev
+  }
+
+  return DEMO_CRATE;
 }
 
 export async function resolveTrackAudioPath(track: TrackSearchResult): Promise<string | null> {
+  if (track.streamUrl) {
+    return track.streamUrl;
+  }
+
   if (!isTauriRuntime()) return null;
   const { invoke, convertFileSrc } = await import('@tauri-apps/api/core');
 

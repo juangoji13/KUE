@@ -13,7 +13,7 @@ export interface DeckState {
   id: DeckId;
   title: string;
   artist: string;
-  source: 'youtube' | 'spotify' | 'local' | 'demo';
+  source: 'youtube' | 'spotify' | 'audius' | 'local' | 'demo';
   externalId: string;
   bpm: number;
   camelotCode: string;
