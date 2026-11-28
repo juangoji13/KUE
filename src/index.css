@@ -1,0 +1,63 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --kue-bg: #0B0B0C;
+    --kue-surface: #141416;
+    --kue-surface-elevated: #1B1B1F;
+    --kue-border: #242428;
+    --kue-text: #F5F5F7;
+    --kue-text-muted: #8E8E93;
+    --kue-deck-a: #F5F5F7;
+    --kue-deck-b: #F59E0B;
+    --kue-deck-c: #60A5FA;
+    --kue-deck-d: #C084FC;
+    --kue-sync: #10B981;
+    --kue-rec: #EF4444;
+  }
+
+  * {
+    box-sizing: border-box;
+    border-color: var(--kue-border);
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    background-color: var(--kue-bg);
+    color: var(--kue-text);
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    overflow-x: hidden;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+.font-mono-tabular {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom subtle scrollbars for nocturnal console */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0B0B0C;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #242428;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3A3A40;
+}
