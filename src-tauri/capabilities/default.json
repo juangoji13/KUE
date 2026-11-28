@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "KUE Tauri v2 capabilities strictly scoped to Vercel production and local dev origins",
+  "windows": ["main"],
+  "remote": {
+    "urls": [
+      "https://kue-dj.vercel.app/*",
+      "http://localhost:5173/*"
+    ]
+  },
+  "permissions": [
+    "core:default",
+    "core:window:allow-set-title",
+    "core:event:default"
+  ]
+}

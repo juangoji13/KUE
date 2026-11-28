@@ -1,0 +1,22 @@
+[package]
+name = "kue"
+version = "1.0.0"
+description = "KUE — Live Tactile DJ Mixer (Tauri v2 Native Shell)"
+authors = ["Juan Gonzalez"]
+edition = "2021"
+
+[lib]
+name = "kue_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["protocol-asset"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+tokio = { version = "1", features = ["process", "fs", "sync", "time"] }
+dirs = "5"
+chrono = { version = "0.4", features = ["serde"] }
