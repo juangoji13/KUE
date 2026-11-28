@@ -5,6 +5,7 @@
   "windows": ["main"],
   "remote": {
     "urls": [
+      "https://kue-mauve.vercel.app/*",
       "https://kue-dj.vercel.app/*",
       "http://localhost:5173/*"
     ]
