@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const TrackSourceSchema = z.enum(['youtube', 'spotify', 'local', 'demo']);
+export const TrackSourceSchema = z.enum(['youtube', 'spotify', 'audius', 'local', 'demo']);
 
 export const TrackSearchResultSchema = z.object({
   externalId: z.string().min(1),
@@ -9,6 +9,7 @@ export const TrackSearchResultSchema = z.object({
   artist: z.string().min(1),
   durationSec: z.number().nonnegative(),
   thumbnailUrl: z.string().optional().default(''),
+  streamUrl: z.string().optional(),
   bpm: z.number().min(40).max(240).optional().default(124),
   camelotCode: z
     .string()
