@@ -12,6 +12,7 @@ interface CenterMixerProps {
   channelLevels?: Partial<Record<DeckId, number>>;
   autoMixActive?: boolean;
   onAutoMix?: () => void;
+  onBassSwap?: () => void;
   onEqChange: (id: DeckId, band: 'eqLow' | 'eqMid' | 'eqHigh', val: number) => void;
   onToggleKill: (id: DeckId, band: 'killLow' | 'killMid' | 'killHigh') => void;
   onFilterChange: (id: DeckId, val: number) => void;
@@ -29,6 +30,7 @@ export function CenterMixer({
   channelLevels = {},
   autoMixActive = false,
   onAutoMix,
+  onBassSwap,
   onEqChange,
   onToggleKill,
   onFilterChange,
@@ -191,6 +193,16 @@ export function CenterMixer({
                 title="Transición automática suave de 8s entre Deck A y Deck B"
               >
                 {autoMixActive ? 'MIX…' : 'AUTO'}
+              </button>
+            )}
+            {onBassSwap && (
+              <button
+                type="button"
+                onClick={onBassSwap}
+                className="px-2 py-0.5 rounded border border-[#242428] bg-[#0B0B0C] hover:border-[#F59E0B] text-[9px] font-semibold text-[#8E8E93] hover:text-[#F59E0B] cursor-pointer"
+                title="Intercambiar bajos instantáneamente entre Deck A y Deck B"
+              >
+                BASS
               </button>
             )}
           </div>

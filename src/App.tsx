@@ -296,6 +296,50 @@ export default function App() {
     [crossfaderCurve]
   );
 
+  const triggerHotCue = useCallback(
+    (id: DeckId, slot: number) => {
+      const d = decks[id];
+      const existing = hotCuesByDeck[id].find((c) => c.slot === slot);
+      if (existing) {
+        audioEngine.seek(id, existing.positionSec, d.isPlaying, d.pitchPercent);
+        setDecks((p) => ({
+          ...p,
+          [id]: { ...p[id], currentTimeSec: existing.positionSec },
+        }));
+      } else if (d.title) {
+        const newCue: HotCueRecord = {
+          trackExternalId: d.externalId,
+          slot,
+          positionSec: d.currentTimeSec,
+          label: `Cue ${slot}`,
+          color: '#F59E0B',
+        };
+        void persistence.saveHotCue(newCue);
+        setHotCuesByDeck((p) => ({
+          ...p,
+          [id]: [...p[id].filter((c) => c.slot !== slot), newCue],
+        }));
+      }
+    },
+    [decks, hotCuesByDeck]
+  );
+
+  const handleBassSwap = useCallback(() => {
+    setDecks((prev) => {
+      const a = prev.A;
+      const b = prev.B;
+      const aKilled = !a.killLow;
+      const bKilled = !aKilled;
+      audioEngine.setDeckEq('A', a.eqLow, a.eqMid, a.eqHigh, aKilled, a.killMid, a.killHigh);
+      audioEngine.setDeckEq('B', b.eqLow, b.eqMid, b.eqHigh, bKilled, b.killMid, b.killHigh);
+      return {
+        ...prev,
+        A: { ...a, killLow: aKilled },
+        B: { ...b, killLow: bKilled },
+      };
+    });
+  }, []);
+
   useEffect(() => {
     if (showConfigBack) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -352,6 +396,30 @@ export default function App() {
             return { ...prev, B: { ...d, stemsActive } };
           });
           break;
+        case 'deck1.cue1':
+          triggerHotCue('A', 1);
+          break;
+        case 'deck1.cue2':
+          triggerHotCue('A', 2);
+          break;
+        case 'deck1.cue3':
+          triggerHotCue('A', 3);
+          break;
+        case 'deck1.cue4':
+          triggerHotCue('A', 4);
+          break;
+        case 'deck2.cue1':
+          triggerHotCue('B', 1);
+          break;
+        case 'deck2.cue2':
+          triggerHotCue('B', 2);
+          break;
+        case 'deck2.cue3':
+          triggerHotCue('B', 3);
+          break;
+        case 'deck2.cue4':
+          triggerHotCue('B', 4);
+          break;
         case 'crossfader.left':
           handleCrossfader(crossfader - 0.25);
           break;
@@ -368,7 +436,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [bindings, showConfigBack, togglePlay, syncDeck, handleCrossfader, crossfader]);
+  }, [bindings, showConfigBack, togglePlay, syncDeck, handleCrossfader, crossfader, triggerHotCue]);
 
   const handleToggleRec = async () => {
     await audioEngine.init();
@@ -478,29 +546,7 @@ export default function App() {
           audioEngine.setDeckPitch(id, d.pitchPercent, next);
           setDecks((p) => ({ ...p, [id]: { ...p[id], keyLock: next } }));
         }}
-        onTriggerHotCue={(slot) => {
-          const existing = hotCuesByDeck[id].find((c) => c.slot === slot);
-          if (existing) {
-            audioEngine.seek(id, existing.positionSec, d.isPlaying, d.pitchPercent);
-            setDecks((p) => ({
-              ...p,
-              [id]: { ...p[id], currentTimeSec: existing.positionSec },
-            }));
-          } else if (d.title) {
-            const newCue: HotCueRecord = {
-              trackExternalId: d.externalId,
-              slot,
-              positionSec: d.currentTimeSec,
-              label: `Cue ${slot}`,
-              color: '#F59E0B',
-            };
-            void persistence.saveHotCue(newCue);
-            setHotCuesByDeck((p) => ({
-              ...p,
-              [id]: [...p[id].filter((c) => c.slot !== slot), newCue],
-            }));
-          }
-        }}
+        onTriggerHotCue={(slot) => triggerHotCue(id, slot)}
         onToggleLoop={(beats) => {
           const current = loopsByDeck[id];
           if (current && current.beats === beats) {
@@ -674,6 +720,7 @@ export default function App() {
                   channelLevels={channelLevels}
                   autoMixActive={autoMixActive}
                   onAutoMix={() => void handleAutoMix()}
+                  onBassSwap={handleBassSwap}
                   onEqChange={(id, band, val) => {
                     const d = decks[id];
                     const updated = { ...d, [band]: val };
