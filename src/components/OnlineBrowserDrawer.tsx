@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Disc3, FolderOpen, Globe, Music2, Radio, Search, Youtube } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Disc3, FolderOpen, Globe, Loader2, Music2, Radio, Search, X, Youtube } from 'lucide-react';
 import { formatTabularTime } from '../audio/bpm';
 import type { DeckId } from '../audio/engine';
 import { searchAudiusTracks } from '../bridge/audius';
@@ -27,49 +27,70 @@ export function OnlineBrowserDrawer({
   const [selectedTrack, setSelectedTrack] = useState<TrackSearchResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [statusNote, setStatusNote] = useState<string | null>(null);
+  const requestIdRef = useRef(0);
 
   const decks: DeckId[] = deckCount === 4 ? ['A', 'B', 'C', 'D'] : ['A', 'B'];
   const inTauri = isTauriRuntime();
 
-  const runSearch = async (targetFolder: BrowserFolder, q: string) => {
-    setLoading(true);
-    setStatusNote(null);
-    try {
-      if (targetFolder === 'audius') {
-        const items = await searchAudiusTracks(q);
-        setResults(items.length > 0 ? items : DEMO_CRATE);
-        if (items.length === 0) setStatusNote('Sin resultados en Audius; mostrando Demo Grooves.');
-      } else if (targetFolder === 'youtube') {
-        const items = await searchYoutubeTracks(q);
-        setResults(items);
-        if (!inTauri && items.some((i) => i.source === 'youtube')) {
-          setStatusNote(
-            'Modo Web: YouTube muestra resultados reales; para reproducir audio de YouTube usa el .exe nativo o la carpeta Audius (reproducible en Web).'
+  const runSearch = useCallback(
+    async (targetFolder: BrowserFolder, q: string) => {
+      const reqId = ++requestIdRef.current;
+      setLoading(true);
+      setStatusNote(null);
+      try {
+        if (targetFolder === 'audius') {
+          const items = await searchAudiusTracks(q);
+          if (reqId !== requestIdRef.current) return;
+          setResults(items.length > 0 ? items : DEMO_CRATE);
+          if (items.length === 0) setStatusNote('Sin resultados en Audius; mostrando Demo Grooves.');
+        } else if (targetFolder === 'youtube') {
+          const items = await searchYoutubeTracks(q);
+          if (reqId !== requestIdRef.current) return;
+          setResults(items);
+          if (!inTauri && items.some((i) => i.source === 'youtube')) {
+            setStatusNote(
+              'Modo Web: YouTube muestra resultados reales; para reproducir audio de YouTube usa el .exe nativo o la carpeta Música en Línea (Audius).'
+            );
+          }
+        } else if (targetFolder === 'spotify') {
+          if (!getStoredSpotifyToken()) {
+            if (reqId !== requestIdRef.current) return;
+            setResults([]);
+            setStatusNote('Conecta Spotify Premium en Ajustes (arriba derecha).');
+          } else {
+            const items = await searchSpotifyTracks(q);
+            if (reqId !== requestIdRef.current) return;
+            setResults(items);
+          }
+        } else {
+          if (reqId !== requestIdRef.current) return;
+          const trimmed = q.trim().toLowerCase();
+          setResults(
+            trimmed
+              ? DEMO_CRATE.filter(
+                  (t) =>
+                    t.title.toLowerCase().includes(trimmed) ||
+                    t.artist.toLowerCase().includes(trimmed)
+                )
+              : DEMO_CRATE
           );
         }
-      } else if (targetFolder === 'spotify') {
-        if (!getStoredSpotifyToken()) {
-          setResults([]);
-          setStatusNote('Conecta Spotify Premium en Atajos / Ajustes (arriba derecha).');
-        } else {
-          setResults(await searchSpotifyTracks(q));
+      } finally {
+        if (reqId === requestIdRef.current) {
+          setLoading(false);
         }
-      } else {
-        setResults(DEMO_CRATE);
       }
-    } finally {
-      setLoading(false);
-    }
-  };
+    },
+    [inTauri]
+  );
 
+  // Live debounced search-as-you-type (300ms)
   useEffect(() => {
-    void runSearch('audius', '');
-  }, []);
-
-  const handleFolderSelect = (next: BrowserFolder) => {
-    setFolder(next);
-    void runSearch(next, query);
-  };
+    const timer = setTimeout(() => {
+      void runSearch(folder, query);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [folder, query, runSearch]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -104,7 +125,7 @@ export function OnlineBrowserDrawer({
             <button
               key={item.id}
               type="button"
-              onClick={() => handleFolderSelect(item.id)}
+              onClick={() => setFolder(item.id)}
               className={`h-8 px-2.5 rounded text-xs flex items-center gap-2 cursor-pointer text-left ${
                 active
                   ? 'bg-[#1B1B1F] text-[#F5F5F7] border border-[#3A3A40]'
@@ -132,30 +153,37 @@ export function OnlineBrowserDrawer({
         </label>
       </aside>
 
-      {/* Center: Search Bar + Pro Track Table */}
+      {/* Center: Live Search Bar + Pro Track Table */}
       <div className="flex flex-col min-w-0">
         <form
           onSubmit={handleSearchSubmit}
           className="p-2 border-b border-[#242428] flex items-center gap-2 bg-[#141416]"
         >
           <div className="relative flex-1">
-            <Search className="w-3.5 h-3.5 text-[#8E8E93] absolute left-2.5 top-1/2 -translate-y-1/2" />
+            {loading ? (
+              <Loader2 className="w-3.5 h-3.5 text-[#F59E0B] animate-spin absolute left-2.5 top-1/2 -translate-y-1/2" />
+            ) : (
+              <Search className="w-3.5 h-3.5 text-[#8E8E93] absolute left-2.5 top-1/2 -translate-y-1/2" />
+            )}
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Buscar canción, artista o género…"
-              className="w-full h-7 pl-8 pr-3 rounded border border-[#242428] bg-[#0B0B0C] text-xs text-[#F5F5F7] placeholder:text-[#8E8E93] focus:outline-none focus:border-[#F5F5F7]"
+              placeholder="Escribe para buscar en vivo (canción, artista, género)…"
+              className="w-full h-7 pl-8 pr-7 rounded border border-[#242428] bg-[#0B0B0C] text-xs text-[#F5F5F7] placeholder:text-[#8E8E93] focus:outline-none focus:border-[#F5F5F7]"
             />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-[#8E8E93] hover:text-[#F5F5F7] cursor-pointer"
+                aria-label="Limpiar búsqueda"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
-          <button
-            type="submit"
-            disabled={loading}
-            className="h-7 px-3 rounded bg-[#F5F5F7] text-[#0B0B0C] text-xs font-semibold hover:bg-[#E2E2E7] cursor-pointer disabled:opacity-50"
-          >
-            {loading ? 'Buscando…' : 'Buscar'}
-          </button>
-          <span className="text-[11px] font-mono-tabular text-[#8E8E93] hidden sm:inline">
+          <span className="text-[11px] font-mono-tabular text-[#8E8E93] shrink-0">
             {results.length} pistas
           </span>
         </form>
@@ -166,15 +194,15 @@ export function OnlineBrowserDrawer({
           </div>
         )}
 
-        <div className="flex-1 overflow-y-auto max-h-48">
+        <div className="flex-1 overflow-y-auto max-h-52">
           <table className="w-full text-left border-collapse text-xs">
             <thead className="sticky top-0 bg-[#141416] border-b border-[#242428] text-[10px] uppercase tracking-wider text-[#8E8E93]">
               <tr>
                 <th className="py-1.5 px-2.5 font-medium">Título</th>
                 <th className="py-1.5 px-2 font-medium">Artista</th>
-                <th className="py-1.5 px-2 font-medium">Duración</th>
-                <th className="py-1.5 px-2 font-medium">BPM</th>
-                <th className="py-1.5 px-2 font-medium">Key</th>
+                <th className="py-1.5 px-2 font-medium hidden sm:table-cell">Duración</th>
+                <th className="py-1.5 px-2 font-medium hidden md:table-cell">BPM</th>
+                <th className="py-1.5 px-2 font-medium hidden md:table-cell">Key</th>
                 <th className="py-1.5 px-2.5 text-right font-medium">Cargar</th>
               </tr>
             </thead>
@@ -182,22 +210,29 @@ export function OnlineBrowserDrawer({
               {results.map((track) => (
                 <tr
                   key={`${track.source}-${track.externalId}`}
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData('application/kue-track', JSON.stringify(track));
+                  }}
                   onClick={() => setSelectedTrack(track)}
+                  onDoubleClick={() => onLoadTrackToDeck('A', track)}
                   className={`hover:bg-[#1B1B1F] cursor-pointer ${
                     selectedTrack?.externalId === track.externalId ? 'bg-[#1B1B1F]' : ''
                   }`}
                 >
-                  <td className="py-1.5 px-2.5 font-medium text-[#F5F5F7] max-w-[200px] truncate">
+                  <td className="py-1.5 px-2.5 font-medium text-[#F5F5F7] max-w-[190px] truncate">
                     {track.title}
                   </td>
-                  <td className="py-1.5 px-2 text-[#8E8E93] max-w-[140px] truncate">
+                  <td className="py-1.5 px-2 text-[#8E8E93] max-w-[130px] truncate">
                     {track.artist}
                   </td>
-                  <td className="py-1.5 px-2 font-mono-tabular text-[#8E8E93]">
+                  <td className="py-1.5 px-2 font-mono-tabular text-[#8E8E93] hidden sm:table-cell">
                     {formatTabularTime(track.durationSec).slice(0, 5)}
                   </td>
-                  <td className="py-1.5 px-2 font-mono-tabular text-[#F5F5F7]">{track.bpm}</td>
-                  <td className="py-1.5 px-2 font-mono-tabular text-[#10B981]">
+                  <td className="py-1.5 px-2 font-mono-tabular text-[#F5F5F7] hidden md:table-cell">
+                    {track.bpm}
+                  </td>
+                  <td className="py-1.5 px-2 font-mono-tabular text-[#10B981] hidden md:table-cell">
                     {track.camelotCode}
                   </td>
                   <td className="py-1.5 px-2.5 text-right">
@@ -263,7 +298,7 @@ export function OnlineBrowserDrawer({
           <div className="flex-1 border border-dashed border-[#242428] rounded flex flex-col items-center justify-center text-center p-3 gap-1.5">
             <FolderOpen className="w-5 h-5 text-[#8E8E93]" />
             <span className="text-[11px] text-[#8E8E93]">
-              Arrastra aquí un archivo MP3/WAV para cargarlo en Deck A
+              Arrastra una pista a cualquier Deck o suelta un MP3/WAV aquí
             </span>
           </div>
         )}

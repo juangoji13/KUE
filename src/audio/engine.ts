@@ -342,6 +342,36 @@ export class KueAudioEngine {
     graph.channelGain.gain.setTargetAtTime(Math.max(0, Math.min(1, volume)), this.ctx.currentTime, 0.015);
   }
 
+  public getDeckLevel(id: DeckId): number {
+    const graph = this.graphs.get(id);
+    if (!graph) return 0;
+    const buf = new Uint8Array(graph.analyser.frequencyBinCount);
+    graph.analyser.getByteTimeDomainData(buf);
+    let sum = 0;
+    for (let i = 0; i < buf.length; i++) {
+      const v = (buf[i] - 128) / 128;
+      sum += v * v;
+    }
+    return Math.min(1, Math.sqrt(sum / buf.length) * 2.2);
+  }
+
+  public setDeckStems(id: DeckId, active: boolean, stems: StemGains): void {
+    const graph = this.graphs.get(id);
+    if (!graph || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    if (!active) {
+      graph.inputGain.gain.setTargetAtTime(1, t, 0.02);
+      return;
+    }
+    // Web Audio real-time stem band approximation when native ONNX sidecar is not active
+    const bassDb = (stems.bass - 1) * 24;
+    const vocalDb = (stems.vocals - 1) * 20;
+    const highDb = ((stems.drums + stems.other) / 2 - 1) * 20;
+    graph.lowFilter.gain.setTargetAtTime(bassDb, t, 0.02);
+    graph.midFilter.gain.setTargetAtTime(vocalDb, t, 0.02);
+    graph.highFilter.gain.setTargetAtTime(highDb, t, 0.02);
+  }
+
   public setDeckEq(
     id: DeckId,
     low: number,
