@@ -23,7 +23,11 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' https://*.vercel.app; connect-src 'self' https://*.vercel.app https://api.spotify.com https://accounts.spotify.com https://api.audius.co https://*.audius.co https://*.googlevideo.com blob: data:; media-src 'self' blob: data: asset: http://asset.localhost https://api.audius.co https://*.audius.co https://*.googlevideo.com; img-src 'self' https://i.scdn.co https://i.ytimg.com https://*.audius.co data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com"
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["**"]
+      },
+      "csp": "default-src 'self' https://*.vercel.app; connect-src 'self' https://*.vercel.app https://api.spotify.com https://accounts.spotify.com https://api.audius.co https://*.audius.co https://*.googlevideo.com blob: data:; media-src 'self' blob: data: asset: http://asset.localhost https://asset.localhost https://api.audius.co https://*.audius.co https://*.googlevideo.com; img-src 'self' https://i.scdn.co https://i.ytimg.com https://*.audius.co data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com"
     }
   },
   "bundle": {

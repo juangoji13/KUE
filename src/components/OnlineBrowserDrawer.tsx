@@ -75,6 +75,10 @@ export function OnlineBrowserDrawer({
               : DEMO_CRATE
           );
         }
+      } catch (err) {
+        if (reqId !== requestIdRef.current) return;
+        setResults([]);
+        setStatusNote(err instanceof Error ? err.message : 'Error al buscar canciones.');
       } finally {
         if (reqId === requestIdRef.current) {
           setLoading(false);
