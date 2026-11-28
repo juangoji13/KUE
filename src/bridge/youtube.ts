@@ -58,14 +58,13 @@ export async function searchYoutubeTracks(query: string): Promise<TrackSearchRes
     const res = await fetch(`/api/youtube-search?q=${encodeURIComponent(query)}`);
     if (res.ok) {
       const raw = (await res.json()) as unknown;
-      const parsed = parseYoutubeResults(raw);
-      if (parsed.length > 0) return parsed;
+      return parseYoutubeResults(raw);
     }
   } catch {
-    // fallback below if running offline or local vite without vercel dev
+    // network error handled honestly by caller
   }
 
-  return DEMO_CRATE;
+  return [];
 }
 
 export async function resolveTrackAudioPath(track: TrackSearchResult): Promise<string | null> {
