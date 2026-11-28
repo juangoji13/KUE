@@ -1,32 +1,630 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { motion } from 'motion/react';
+import { Circle, Columns2, Columns4, Keyboard, Square } from 'lucide-react';
+import { calculateEffectiveBpm, calculatePitchForTargetBpm, formatTabularTime, getBeatDurationSec } from './audio/bpm';
+import { checkHarmonicCompatibility } from './audio/camelot';
+import type { CrossfaderCurve } from './audio/crossfader';
+import { audioEngine, type DeckId, type DeckState, type MasterMeter, type StemGains } from './audio/engine';
+import { startStemSeparation } from './audio/stems';
+import { fetchTauriCacheStats, invokeTauriCleanup } from './bridge/cacheManager';
+import type { CacheStats, TrackSearchResult } from './bridge/schemas';
+import { exchangeSpotifyCode } from './bridge/spotify';
+import { DEMO_CRATE, resolveTrackAudioPath } from './bridge/youtube';
+import { DeckPanel } from './components/DeckPanel';
+import { KeyMapperFlipPanel } from './components/KeyMapperFlipPanel';
 import { KueLogo } from './components/KueLogo';
 import { OfflineFallback } from './components/OfflineFallback';
+import { OnlineBrowserDrawer } from './components/OnlineBrowserDrawer';
+import {
+  assignKeyBinding,
+  formatKeyEventCombo,
+  getDefaultKeyBindings,
+} from './keymapper/defaultBindings';
+import { persistence, type HotCueRecord, type KeyBindingRecord } from './storage/persistence';
+
+function createInitialDeck(id: DeckId, demoIndex: number): DeckState {
+  const demo = DEMO_CRATE[demoIndex % DEMO_CRATE.length];
+  return {
+    id,
+    title: '',
+    artist: '',
+    source: 'demo',
+    externalId: demo.externalId,
+    bpm: demo.bpm,
+    camelotCode: demo.camelotCode,
+    durationSec: demo.durationSec,
+    currentTimeSec: 0,
+    isPlaying: false,
+    pitchPercent: 0,
+    keyLock: true,
+    volume: 0.85,
+    eqLow: 0,
+    eqMid: 0,
+    eqHigh: 0,
+    killLow: false,
+    killMid: false,
+    killHigh: false,
+    filter: 0,
+    stemsActive: false,
+    stems: { vocals: 1, drums: 1, bass: 1, other: 1 },
+    waveformPeaks: [],
+  };
+}
 
 export default function App() {
   const [online, setOnline] = useState(() => navigator.onLine);
+  const [deckCount, setDeckCount] = useState<2 | 4>(2);
+  const [showConfigBack, setShowConfigBack] = useState(false);
+  const [didacticHints, setDidacticHints] = useState(true);
 
+  const [decks, setDecks] = useState<Record<DeckId, DeckState>>({
+    A: createInitialDeck('A', 0),
+    B: createInitialDeck('B', 1),
+    C: createInitialDeck('C', 2),
+    D: createInitialDeck('D', 3),
+  });
+
+  const [hotCuesByDeck, setHotCuesByDeck] = useState<Record<DeckId, HotCueRecord[]>>({
+    A: [],
+    B: [],
+    C: [],
+    D: [],
+  });
+
+  const [loopsByDeck, setLoopsByDeck] = useState<
+    Record<DeckId, { startSec: number; endSec: number; beats: number } | null>
+  >({ A: null, B: null, C: null, D: null });
+
+  const [stemProgress, setStemProgress] = useState<Record<DeckId, number | null>>({
+    A: null,
+    B: null,
+    C: null,
+    D: null,
+  });
+
+  const [crossfader, setCrossfader] = useState(0);
+  const [crossfaderCurve, setCrossfaderCurve] = useState<CrossfaderCurve>('smooth');
+  const [isRecording, setIsRecording] = useState(false);
+  const [recSeconds, setRecSeconds] = useState(0);
+  const [meter, setMeter] = useState<MasterMeter>({ peak: 0, rms: 0, clipping: false });
+
+  const [bindings, setBindings] = useState<KeyBindingRecord[]>(() => getDefaultKeyBindings());
+  const [cacheStats, setCacheStats] = useState<CacheStats>({
+    totalBytes: 0,
+    maxBytes: 300 * 1024 * 1024,
+    fileCount: 0,
+    cacheDir: '/temp-audio',
+  });
+
+  // Network listener & Spotify PKCE callback handler
   useEffect(() => {
     const onUp = () => setOnline(true);
     const onDown = () => setOnline(false);
     window.addEventListener('online', onUp);
     window.addEventListener('offline', onDown);
+
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    if (code && window.location.pathname.includes('/auth/spotify/callback')) {
+      void exchangeSpotifyCode(code).then(() => {
+        window.history.replaceState({}, '', '/');
+      });
+    }
+
+    void persistence.getKeyBindings().then((saved) => {
+      if (saved.length > 0) setBindings(saved);
+    });
+    void fetchTauriCacheStats().then(setCacheStats);
+
     return () => {
       window.removeEventListener('online', onUp);
       window.removeEventListener('offline', onDown);
     };
   }, []);
 
+  // Master meter subscription
+  useEffect(() => {
+    audioEngine.onMeter(setMeter);
+  }, []);
+
+  // 60fps transport & loop tick
+  useEffect(() => {
+    let rafId = 0;
+    const tick = () => {
+      setDecks((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        (['A', 'B', 'C', 'D'] as DeckId[]).forEach((id) => {
+          const d = prev[id];
+          if (!d.isPlaying) return;
+          const t = audioEngine.getCurrentTime(id, true);
+          const loop = loopsByDeck[id];
+          if (loop && t >= loop.endSec) {
+            audioEngine.seek(id, loop.startSec, true, d.pitchPercent);
+            next[id] = { ...d, currentTimeSec: loop.startSec };
+            changed = true;
+          } else if (Math.abs(t - d.currentTimeSec) > 0.015) {
+            next[id] = { ...d, currentTimeSec: t };
+            changed = true;
+          }
+        });
+        return changed ? next : prev;
+      });
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [loopsByDeck]);
+
+  // REC timer
+  useEffect(() => {
+    if (!isRecording) {
+      setRecSeconds(0);
+      return;
+    }
+    const id = setInterval(() => setRecSeconds((s) => s + 1), 1000);
+    return () => clearInterval(id);
+  }, [isRecording]);
+
+  const loadTrackToDeck = useCallback(async (deckId: DeckId, track: TrackSearchResult) => {
+    await audioEngine.init();
+    const resolvedUrl = await resolveTrackAudioPath(track);
+    let peaks: number[] = [];
+    let durationSec = track.durationSec || 32;
+
+    if (resolvedUrl) {
+      const res = await audioEngine.loadAudioUrl(deckId, resolvedUrl, true);
+      peaks = res.peaks;
+      durationSec = res.durationSec;
+    } else {
+      peaks = await audioEngine.loadDemoGroove(deckId, track.bpm || 124);
+      durationSec = 32;
+    }
+
+    const savedCues = await persistence.getHotCues(track.externalId);
+    setHotCuesByDeck((prev) => ({ ...prev, [deckId]: savedCues }));
+    setLoopsByDeck((prev) => ({ ...prev, [deckId]: null }));
+
+    setDecks((prev) => ({
+      ...prev,
+      [deckId]: {
+        ...prev[deckId],
+        title: track.title,
+        artist: track.artist,
+        source: track.source,
+        externalId: track.externalId,
+        bpm: track.bpm || 124,
+        camelotCode: track.camelotCode || '8A',
+        durationSec,
+        currentTimeSec: 0,
+        isPlaying: false,
+        pitchPercent: 0,
+        stemsActive: false,
+        waveformPeaks: peaks,
+      },
+    }));
+
+    void fetchTauriCacheStats().then(setCacheStats);
+  }, []);
+
+  const loadLocalFile = useCallback(async (deckId: DeckId, file: File) => {
+    const objectUrl = URL.createObjectURL(file);
+    const { durationSec, peaks } = await audioEngine.loadAudioUrl(deckId, objectUrl, true);
+    const cleanTitle = file.name.replace(/\.[^/.]+$/, '');
+    setDecks((prev) => ({
+      ...prev,
+      [deckId]: {
+        ...prev[deckId],
+        title: cleanTitle,
+        artist: 'Archivo Local',
+        source: 'local',
+        externalId: `local_${cleanTitle}`,
+        durationSec,
+        currentTimeSec: 0,
+        isPlaying: false,
+        waveformPeaks: peaks,
+      },
+    }));
+  }, []);
+
+  const togglePlay = useCallback(async (deckId: DeckId) => {
+    await audioEngine.init();
+    setDecks((prev) => {
+      const d = prev[deckId];
+      if (!d.title) return prev;
+      if (d.isPlaying) {
+        audioEngine.pause(deckId);
+      } else {
+        audioEngine.play(deckId, d.pitchPercent, d.keyLock);
+      }
+      return { ...prev, [deckId]: { ...d, isPlaying: !d.isPlaying } };
+    });
+  }, []);
+
+  const syncDeck = useCallback((deckId: DeckId) => {
+    setDecks((prev) => {
+      const referenceId: DeckId = deckId === 'A' ? 'B' : 'A';
+      const targetBpm = calculateEffectiveBpm(prev[referenceId].bpm, prev[referenceId].pitchPercent);
+      const d = prev[deckId];
+      const newPitch = calculatePitchForTargetBpm(d.bpm, targetBpm);
+      audioEngine.setDeckPitch(deckId, newPitch, d.keyLock);
+      return { ...prev, [deckId]: { ...d, pitchPercent: newPitch } };
+    });
+  }, []);
+
+  const handleCrossfader = useCallback(
+    (val: number) => {
+      const clamped = Math.max(-1, Math.min(1, val));
+      setCrossfader(clamped);
+      audioEngine.setCrossfader(clamped, crossfaderCurve);
+    },
+    [crossfaderCurve]
+  );
+
+  // Global Key-Mapper listener
+  useEffect(() => {
+    if (showConfigBack) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+      const combo = formatKeyEventCombo(e);
+      const match = bindings.find((b) => b.keyCombo === combo);
+      if (!match) return;
+
+      e.preventDefault();
+      switch (match.actionId) {
+        case 'deck1.play':
+          void togglePlay('A');
+          break;
+        case 'deck2.play':
+          void togglePlay('B');
+          break;
+        case 'deck1.sync':
+          syncDeck('A');
+          break;
+        case 'deck2.sync':
+          syncDeck('B');
+          break;
+        case 'crossfader.left':
+          handleCrossfader(crossfader - 0.25);
+          break;
+        case 'crossfader.center':
+          handleCrossfader(0);
+          break;
+        case 'crossfader.right':
+          handleCrossfader(crossfader + 0.25);
+          break;
+        case 'global.toggleDecks':
+          setDeckCount((c) => (c === 2 ? 4 : 2));
+          break;
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [bindings, showConfigBack, togglePlay, syncDeck, handleCrossfader, crossfader]);
+
+  const handleToggleRec = async () => {
+    await audioEngine.init();
+    if (!isRecording) {
+      const ok = audioEngine.startRecording();
+      if (ok) setIsRecording(true);
+    } else {
+      const blob = await audioEngine.stopRecording();
+      setIsRecording(false);
+      if (blob) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `KUE-Set-${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.webm`;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+    }
+  };
+
+  const anyPlaying = useMemo(
+    () => Object.values(decks).some((d) => d.isPlaying),
+    [decks]
+  );
+
   if (!online) {
     return <OfflineFallback onRetry={() => setOnline(navigator.onLine)} />;
   }
 
+  const visibleDecks: DeckId[] = deckCount === 4 ? ['A', 'B', 'C', 'D'] : ['A', 'B'];
+
   return (
     <div className="min-h-screen bg-[#0B0B0C] text-[#F5F5F7] flex flex-col">
-      <header className="h-12 border-b border-[#242428] px-4 flex items-center justify-between bg-[#141416]">
-        <KueLogo />
-        <span className="text-xs text-[#8E8E93] tabular-nums">Audio Core Ready</span>
+      {/* Top Console Bar */}
+      <header className="h-12 border-b border-[#242428] px-4 flex items-center justify-between bg-[#141416] shrink-0">
+        <div className="flex items-center gap-4">
+          <KueLogo spinning={anyPlaying} />
+          <div className="h-4 w-px bg-[#242428]" />
+          <button
+            type="button"
+            onClick={() => setDeckCount((c) => (c === 2 ? 4 : 2))}
+            className="h-7 px-2.5 rounded border border-[#242428] bg-[#0B0B0C] hover:border-[#F5F5F7] text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+          >
+            {deckCount === 2 ? <Columns4 className="w-3.5 h-3.5" /> : <Columns2 className="w-3.5 h-3.5" />}
+            {deckCount === 2 ? 'Expandir 4 Decks' : 'Modo 2 Decks'}
+          </button>
+        </div>
+
+        {/* Master Meter + REC + Key-Mapper Flip */}
+        <div className="flex items-center gap-3">
+          {/* Master Meter */}
+          <div className="hidden sm:flex items-center gap-2">
+            <span className="text-[10px] uppercase tracking-wider text-[#8E8E93]">Master</span>
+            <div className="w-24 h-2 bg-[#0B0B0C] border border-[#242428] rounded overflow-hidden">
+              <div
+                className="h-full transition-all duration-75"
+                style={{
+                  width: `${Math.min(100, Math.round(meter.peak * 100))}%`,
+                  backgroundColor: meter.clipping ? '#EF4444' : '#10B981',
+                }}
+              />
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleToggleRec}
+            className={`h-7 px-2.5 rounded border text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+              isRecording
+                ? 'border-[#EF4444] bg-[#EF4444]/15 text-[#EF4444]'
+                : 'border-[#242428] bg-[#0B0B0C] text-[#F5F5F7] hover:border-[#EF4444]'
+            }`}
+          >
+            {isRecording ? <Square className="w-3 h-3 fill-current" /> : <Circle className="w-3 h-3 fill-[#EF4444] text-[#EF4444]" />}
+            <span className="font-mono-tabular">
+              {isRecording ? `REC ${formatTabularTime(recSeconds).slice(0, 5)}` : 'REC'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowConfigBack((s) => !s)}
+            className={`h-7 px-2.5 rounded border text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
+              showConfigBack
+                ? 'border-[#F59E0B] bg-[#F59E0B]/15 text-[#F59E0B]'
+                : 'border-[#242428] bg-[#0B0B0C] text-[#F5F5F7] hover:border-[#3A3A40]'
+            }`}
+          >
+            <Keyboard className="w-3.5 h-3.5" />
+            Atajos / Ajustes
+          </button>
+        </div>
       </header>
-      <main className="flex-1 p-4" />
+
+      {/* Main Workspace with 3D Flip Perspective */}
+      <main className="flex-1 p-3 max-w-[1600px] w-full mx-auto flex flex-col gap-3" style={{ perspective: 1400 }}>
+        <motion.div
+          animate={{ rotateY: showConfigBack ? 180 : 0 }}
+          transition={{ type: 'spring', stiffness: 220, damping: 26 }}
+          style={{ transformStyle: 'preserve-3d' }}
+          className="relative flex-1 flex flex-col gap-3"
+        >
+          {!showConfigBack ? (
+            <>
+              {/* Decks Grid (2 or 4) */}
+              <div
+                className={`grid gap-3 ${
+                  deckCount === 4 ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1 lg:grid-cols-2'
+                }`}
+              >
+                {visibleDecks.map((id, idx) => {
+                  const d = decks[id];
+                  const harmonicMatch =
+                    id !== 'A' &&
+                    Boolean(decks.A.title && d.title) &&
+                    checkHarmonicCompatibility(decks.A.camelotCode, d.camelotCode).compatible;
+
+                  return (
+                    <DeckPanel
+                      key={id}
+                      deck={d}
+                      compact={deckCount === 4}
+                      hotCues={hotCuesByDeck[id]}
+                      activeLoop={loopsByDeck[id]}
+                      harmonicMatch={harmonicMatch}
+                      didacticHints={didacticHints}
+                      stemProgress={stemProgress[id]}
+                      onTogglePlay={() => void togglePlay(id)}
+                      onSync={() => syncDeck(id)}
+                      onSeek={(sec) => {
+                        audioEngine.seek(id, sec, d.isPlaying, d.pitchPercent);
+                        setDecks((p) => ({ ...p, [id]: { ...p[id], currentTimeSec: sec } }));
+                      }}
+                      onPitchChange={(pitch) => {
+                        audioEngine.setDeckPitch(id, pitch, d.keyLock);
+                        setDecks((p) => ({ ...p, [id]: { ...p[id], pitchPercent: pitch } }));
+                      }}
+                      onToggleKeyLock={() => {
+                        const next = !d.keyLock;
+                        audioEngine.setDeckPitch(id, d.pitchPercent, next);
+                        setDecks((p) => ({ ...p, [id]: { ...p[id], keyLock: next } }));
+                      }}
+                      onEqChange={(band, val) => {
+                        const updated = { ...d, [band]: val };
+                        audioEngine.setDeckEq(
+                          id,
+                          updated.eqLow,
+                          updated.eqMid,
+                          updated.eqHigh,
+                          updated.killLow,
+                          updated.killMid,
+                          updated.killHigh
+                        );
+                        setDecks((p) => ({ ...p, [id]: updated }));
+                      }}
+                      onToggleKill={(band) => {
+                        const updated = { ...d, [band]: !d[band] };
+                        audioEngine.setDeckEq(
+                          id,
+                          updated.eqLow,
+                          updated.eqMid,
+                          updated.eqHigh,
+                          updated.killLow,
+                          updated.killMid,
+                          updated.killHigh
+                        );
+                        setDecks((p) => ({ ...p, [id]: updated }));
+                      }}
+                      onFilterChange={(val) => {
+                        audioEngine.setDeckBipolarFilter(id, val);
+                        setDecks((p) => ({ ...p, [id]: { ...p[id], filter: val } }));
+                      }}
+                      onVolumeChange={(val) => {
+                        audioEngine.setDeckVolume(id, val);
+                        setDecks((p) => ({ ...p, [id]: { ...p[id], volume: val } }));
+                      }}
+                      onTriggerHotCue={(slot) => {
+                        const existing = hotCuesByDeck[id].find((c) => c.slot === slot);
+                        if (existing) {
+                          audioEngine.seek(id, existing.positionSec, d.isPlaying, d.pitchPercent);
+                          setDecks((p) => ({
+                            ...p,
+                            [id]: { ...p[id], currentTimeSec: existing.positionSec },
+                          }));
+                        } else if (d.title) {
+                          const newCue: HotCueRecord = {
+                            trackExternalId: d.externalId,
+                            slot,
+                            positionSec: d.currentTimeSec,
+                            label: `Cue ${slot}`,
+                            color: '#F59E0B',
+                          };
+                          void persistence.saveHotCue(newCue);
+                          setHotCuesByDeck((p) => ({
+                            ...p,
+                            [id]: [...p[id].filter((c) => c.slot !== slot), newCue],
+                          }));
+                        }
+                      }}
+                      onToggleLoop={(beats) => {
+                        const current = loopsByDeck[id];
+                        if (current && current.beats === beats) {
+                          setLoopsByDeck((p) => ({ ...p, [id]: null }));
+                          return;
+                        }
+                        const beatSec = getBeatDurationSec(calculateEffectiveBpm(d.bpm, d.pitchPercent));
+                        const startSec = d.currentTimeSec;
+                        const endSec = Math.min(d.durationSec, startSec + beatSec * beats);
+                        const loop = { startSec, endSec, beats };
+                        setLoopsByDeck((p) => ({ ...p, [id]: loop }));
+                        if (d.title) {
+                          void persistence.saveLoop({
+                            trackExternalId: d.externalId,
+                            ...loop,
+                          });
+                        }
+                      }}
+                      onToggleStems={() => {
+                        if (d.stemsActive) {
+                          setDecks((p) => ({ ...p, [id]: { ...p[id], stemsActive: false } }));
+                          setStemProgress((p) => ({ ...p, [id]: null }));
+                          return;
+                        }
+                        setStemProgress((p) => ({ ...p, [id]: 0 }));
+                        startStemSeparation(
+                          (pct) => setStemProgress((p) => ({ ...p, [id]: pct })),
+                          () => {
+                            setStemProgress((p) => ({ ...p, [id]: 100 }));
+                            setDecks((p) => ({ ...p, [id]: { ...p[id], stemsActive: true } }));
+                          }
+                        );
+                      }}
+                      onStemGainChange={(band: keyof StemGains, val: number) => {
+                        setDecks((p) => ({
+                          ...p,
+                          [id]: { ...p[id], stems: { ...p[id].stems, [band]: val } },
+                        }));
+                      }}
+                      onLoadDemo={() => void loadTrackToDeck(id, DEMO_CRATE[idx % DEMO_CRATE.length])}
+                    />
+                  );
+                })}
+              </div>
+
+              {/* Central Crossfader Strip */}
+              <section className="bg-[#141416] border border-[#242428] rounded-md px-4 py-2.5 flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-2 text-xs text-[#8E8E93]">
+                  <span className="font-semibold text-[#F5F5F7]">A / C</span>
+                  <span>Crossfader</span>
+                </div>
+
+                <div className="flex items-center gap-3 flex-1 max-w-md">
+                  <input
+                    type="range"
+                    min={-1}
+                    max={1}
+                    step={0.01}
+                    value={crossfader}
+                    onChange={(e) => handleCrossfader(Number(e.target.value))}
+                    onDoubleClick={() => handleCrossfader(0)}
+                    aria-label="Crossfader"
+                    className="w-full accent-[#F5F5F7] cursor-pointer"
+                  />
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-xs text-[#F59E0B] mr-2">B / D</span>
+                  <div className="flex items-center border border-[#242428] rounded overflow-hidden">
+                    {(['smooth', 'sharp'] as const).map((curve) => (
+                      <button
+                        key={curve}
+                        type="button"
+                        onClick={() => {
+                          setCrossfaderCurve(curve);
+                          audioEngine.setCrossfader(crossfader, curve);
+                        }}
+                        className={`px-2.5 py-1 text-[11px] cursor-pointer ${
+                          crossfaderCurve === curve
+                            ? 'bg-[#1B1B1F] text-[#F5F5F7]'
+                            : 'bg-[#0B0B0C] text-[#8E8E93]'
+                        }`}
+                      >
+                        {curve === 'smooth' ? 'Suave' : 'Corte rápido'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </section>
+
+              {/* Online Browser (YouTube / Spotify / Local) */}
+              <OnlineBrowserDrawer
+                deckCount={deckCount}
+                onLoadTrackToDeck={(deckId, track) => void loadTrackToDeck(deckId, track)}
+                onLoadLocalFile={(deckId, file) => void loadLocalFile(deckId, file)}
+              />
+            </>
+          ) : (
+            <div style={{ transform: 'rotateY(180deg)' }}>
+              <KeyMapperFlipPanel
+                bindings={bindings}
+                didacticHints={didacticHints}
+                cacheStats={cacheStats}
+                onUpdateBinding={(actionId, keyCombo) => {
+                  const updated = assignKeyBinding(bindings, actionId, keyCombo);
+                  setBindings(updated);
+                  void persistence.saveKeyBindings(updated);
+                }}
+                onResetBindings={() => {
+                  const defaults = getDefaultKeyBindings();
+                  setBindings(defaults);
+                  void persistence.saveKeyBindings(defaults);
+                }}
+                onToggleDidactic={() => setDidacticHints((h) => !h)}
+                onClearCache={() => {
+                  void invokeTauriCleanup([]).then(() => fetchTauriCacheStats().then(setCacheStats));
+                }}
+                onClose={() => setShowConfigBack(false)}
+              />
+            </div>
+          )}
+        </motion.div>
+      </main>
     </div>
   );
 }
