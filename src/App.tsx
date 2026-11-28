@@ -102,6 +102,8 @@ export default function App() {
   const [recSeconds, setRecSeconds] = useState(0);
   const [meter, setMeter] = useState<MasterMeter>({ peak: 0, rms: 0, clipping: false });
   const [channelLevels, setChannelLevels] = useState<Partial<Record<DeckId, number>>>({});
+  const [autoMixActive, setAutoMixActive] = useState(false);
+  const [audioError, setAudioError] = useState<string | null>(null);
 
   const [bindings, setBindings] = useState<KeyBindingRecord[]>(() => getDefaultKeyBindings());
   const [cacheStats, setCacheStats] = useState<CacheStats>({
@@ -189,6 +191,7 @@ export default function App() {
   }, [isRecording]);
 
   const loadTrackToDeck = useCallback(async (deckId: DeckId, track: TrackSearchResult) => {
+    setAudioError(null);
     await audioEngine.init();
     const resolvedUrl = await resolveTrackAudioPath(track);
     let peaks: number[] = [];
@@ -196,6 +199,9 @@ export default function App() {
 
     if (resolvedUrl) {
       const res = await audioEngine.loadAudioUrl(deckId, resolvedUrl, true);
+      if (res.error) {
+        setAudioError(`Deck ${deckId}: ${res.error}`);
+      }
       peaks = res.peaks;
       durationSec = res.durationSec;
     } else {
@@ -230,8 +236,15 @@ export default function App() {
   }, []);
 
   const loadLocalFile = useCallback(async (deckId: DeckId, file: File) => {
+    setAudioError(null);
     const objectUrl = URL.createObjectURL(file);
-    const { durationSec, peaks } = await audioEngine.loadAudioUrl(deckId, objectUrl, true);
+    const [{ durationSec, peaks, error }, realPeaks] = await Promise.all([
+      audioEngine.loadAudioUrl(deckId, objectUrl, true),
+      audioEngine.decodeLocalFilePeaks(file),
+    ]);
+    if (error) {
+      setAudioError(`Deck ${deckId}: ${error}`);
+    }
     const cleanTitle = file.name.replace(/\.[^/.]+$/, '');
     setDecks((prev) => ({
       ...prev,
@@ -244,7 +257,7 @@ export default function App() {
         durationSec,
         currentTimeSec: 0,
         isPlaying: false,
-        waveformPeaks: peaks,
+        waveformPeaks: realPeaks.length > 0 ? realPeaks : peaks,
       },
     }));
   }, []);
@@ -307,6 +320,38 @@ export default function App() {
         case 'deck2.sync':
           syncDeck('B');
           break;
+        case 'deck1.killLow':
+          setDecks((prev) => {
+            const d = prev.A;
+            const killLow = !d.killLow;
+            audioEngine.setDeckEq('A', d.eqLow, d.eqMid, d.eqHigh, killLow, d.killMid, d.killHigh);
+            return { ...prev, A: { ...d, killLow } };
+          });
+          break;
+        case 'deck2.killLow':
+          setDecks((prev) => {
+            const d = prev.B;
+            const killLow = !d.killLow;
+            audioEngine.setDeckEq('B', d.eqLow, d.eqMid, d.eqHigh, killLow, d.killMid, d.killHigh);
+            return { ...prev, B: { ...d, killLow } };
+          });
+          break;
+        case 'deck1.stems':
+          setDecks((prev) => {
+            const d = prev.A;
+            const stemsActive = !d.stemsActive;
+            audioEngine.setDeckStems('A', stemsActive, d.stems);
+            return { ...prev, A: { ...d, stemsActive } };
+          });
+          break;
+        case 'deck2.stems':
+          setDecks((prev) => {
+            const d = prev.B;
+            const stemsActive = !d.stemsActive;
+            audioEngine.setDeckStems('B', stemsActive, d.stems);
+            return { ...prev, B: { ...d, stemsActive } };
+          });
+          break;
         case 'crossfader.left':
           handleCrossfader(crossfader - 0.25);
           break;
@@ -344,6 +389,47 @@ export default function App() {
     }
   };
 
+  const handleAutoMix = useCallback(async () => {
+    if (autoMixActive) return;
+    await audioEngine.init();
+    const goingRight = crossfader <= 0;
+    const incomingId: DeckId = goingRight ? 'B' : 'A';
+    const outgoingId: DeckId = goingRight ? 'A' : 'B';
+
+    if (!decks[incomingId].title) return;
+
+    // Sync incoming deck BPM to outgoing deck and start playback
+    const targetBpm = calculateEffectiveBpm(decks[outgoingId].bpm, decks[outgoingId].pitchPercent);
+    const newPitch = calculatePitchForTargetBpm(decks[incomingId].bpm, targetBpm);
+    audioEngine.setDeckPitch(incomingId, newPitch, decks[incomingId].keyLock);
+    if (!decks[incomingId].isPlaying) {
+      audioEngine.play(incomingId, newPitch, decks[incomingId].keyLock);
+    }
+    setDecks((p) => ({
+      ...p,
+      [incomingId]: { ...p[incomingId], pitchPercent: newPitch, isPlaying: true },
+    }));
+
+    setAutoMixActive(true);
+    const startVal = crossfader;
+    const endVal = goingRight ? 1 : -1;
+    const durationMs = 8000;
+    const startTime = performance.now();
+
+    const step = (now: number) => {
+      const progress = Math.min(1, (now - startTime) / durationMs);
+      const eased = progress < 0.5 ? 2 * progress * progress : 1 - Math.pow(-2 * progress + 2, 2) / 2;
+      const val = startVal + (endVal - startVal) * eased;
+      handleCrossfader(val);
+      if (progress < 1) {
+        requestAnimationFrame(step);
+      } else {
+        setAutoMixActive(false);
+      }
+    };
+    requestAnimationFrame(step);
+  }, [autoMixActive, crossfader, decks, handleCrossfader]);
+
   const anyPlaying = useMemo(() => Object.values(decks).some((d) => d.isPlaying), [decks]);
 
   if (!online) {
@@ -379,6 +465,9 @@ export default function App() {
           const nextTime = Math.max(0, Math.min(d.durationSec, d.currentTimeSec + deltaSec));
           audioEngine.seek(id, nextTime, d.isPlaying, d.pitchPercent);
           setDecks((p) => ({ ...p, [id]: { ...p[id], currentTimeSec: nextTime } }));
+        }}
+        onTapBpm={(newBpm) => {
+          setDecks((p) => ({ ...p, [id]: { ...p[id], bpm: newBpm } }));
         }}
         onPitchChange={(pitch) => {
           audioEngine.setDeckPitch(id, pitch, d.keyLock);
@@ -536,6 +625,18 @@ export default function App() {
 
       {/* Main Pro Workspace */}
       <main className="flex-1 p-2 max-w-[1720px] w-full mx-auto flex flex-col gap-2" style={{ perspective: 1400 }}>
+        {audioError && (
+          <div className="bg-[#EF4444]/15 border border-[#EF4444] text-[#F5F5F7] rounded px-3 py-1.5 text-xs flex items-center justify-between">
+            <span>{audioError}</span>
+            <button
+              type="button"
+              onClick={() => setAudioError(null)}
+              className="text-[11px] underline cursor-pointer"
+            >
+              Cerrar
+            </button>
+          </div>
+        )}
         <motion.div
           animate={{ rotateY: showConfigBack ? 180 : 0 }}
           transition={{ type: 'spring', stiffness: 220, damping: 26 }}
@@ -571,6 +672,8 @@ export default function App() {
                   crossfaderCurve={crossfaderCurve}
                   meter={meter}
                   channelLevels={channelLevels}
+                  autoMixActive={autoMixActive}
+                  onAutoMix={() => void handleAutoMix()}
                   onEqChange={(id, band, val) => {
                     const d = decks[id];
                     const updated = { ...d, [band]: val };
