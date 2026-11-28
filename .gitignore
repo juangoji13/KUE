@@ -1,0 +1,37 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Builds & Artifacts
+dist/
+dist-ssr/
+*.local
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+
+# Ephemeral Audio Cache & Downloaded Sidecars
+temp-audio/
+/temp-audio/
+src-tauri/binaries/*.exe
+src-tauri/binaries/yt-dlp*
+src-tauri/binaries/ffmpeg*
+src-tauri/binaries/ffprobe*
+
+# Local Databases & Agent Memory
+*.db
+*.sqlite
+*.sqlite3
+.engram/
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
