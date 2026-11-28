@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { motion } from 'motion/react';
 import {
   ChevronLeft,
@@ -10,7 +11,7 @@ import {
   Sliders,
   Sparkles,
 } from 'lucide-react';
-import { calculateEffectiveBpm, formatTabularTime } from '../audio/bpm';
+import { calculateEffectiveBpm, formatTabularTime, getBeatDurationSec } from '../audio/bpm';
 import type { DeckState, StemGains } from '../audio/engine';
 import type { HotCueRecord } from '../storage/persistence';
 import { DECK_ACCENT } from './DeckPanel';
@@ -43,6 +44,7 @@ interface ProDeckUnitProps {
   onCue: () => void;
   onSync: () => void;
   onNudge: (deltaSec: number) => void;
+  onTapBpm?: (bpm: number) => void;
   onPitchChange: (pitch: number) => void;
   onToggleKeyLock: () => void;
   onTriggerHotCue: (slot: number) => void;
@@ -66,6 +68,7 @@ export function ProDeckUnit({
   onCue,
   onSync,
   onNudge,
+  onTapBpm,
   onPitchChange,
   onToggleKeyLock,
   onTriggerHotCue,
@@ -80,6 +83,25 @@ export function ProDeckUnit({
   const remainingSec = Math.max(0, deck.durationSec - deck.currentTimeSec);
   const progressPct =
     deck.durationSec > 0 ? Math.min(100, (deck.currentTimeSec / deck.durationSec) * 100) : 0;
+
+  const beatDuration = getBeatDurationSec(effectiveBpm);
+  const currentBeatIndex = Math.floor(deck.currentTimeSec / beatDuration) % 4;
+  const tapTimesRef = useRef<number[]>([]);
+  const jogDragXRef = useRef<number | null>(null);
+
+  const handleTapBpm = () => {
+    const now = performance.now();
+    const taps = tapTimesRef.current.filter((t) => now - t < 2500);
+    taps.push(now);
+    tapTimesRef.current = taps;
+    if (taps.length >= 2 && onTapBpm) {
+      let sum = 0;
+      for (let i = 1; i < taps.length; i++) sum += taps[i] - taps[i - 1];
+      const avgMs = sum / (taps.length - 1);
+      const bpm = Math.max(60, Math.min(200, Math.round((60000 / avgMs) * 10) / 10));
+      onTapBpm(bpm);
+    }
+  };
 
   const InfoPanel = (
     <div className="flex-1 min-w-0 flex flex-col justify-between gap-2.5 bg-[#0B0B0C] border border-[#242428] rounded p-3">
@@ -110,11 +132,39 @@ export function ProDeckUnit({
           </div>
         </div>
 
-        <div className="text-right shrink-0">
-          <div className="font-mono-tabular text-lg font-bold leading-none" style={{ color: accent }}>
-            {effectiveBpm.toFixed(2)}
+        <div className="text-right shrink-0 flex flex-col items-end gap-1">
+          <div className="flex items-center gap-1.5">
+            <div className="font-mono-tabular text-lg font-bold leading-none" style={{ color: accent }}>
+              {effectiveBpm.toFixed(2)}
+            </div>
+            {onTapBpm && (
+              <button
+                type="button"
+                onClick={handleTapBpm}
+                className="px-1.5 py-0.5 rounded border border-[#242428] bg-[#141416] hover:border-[#F5F5F7] text-[9px] font-semibold text-[#8E8E93] hover:text-[#F5F5F7] cursor-pointer"
+                title="Pulsa al ritmo para detectar BPM manualmente"
+              >
+                TAP
+              </button>
+            )}
           </div>
-          <div className="text-[9px] uppercase tracking-wider text-[#8E8E93] mt-0.5">BPM</div>
+          {/* 4-Beat Phase Bar */}
+          <div className="flex items-center gap-1" aria-label="Beat phase">
+            {[0, 1, 2, 3].map((b) => (
+              <span
+                key={b}
+                className="w-3 h-1 rounded-full transition-colors"
+                style={{
+                  backgroundColor:
+                    deck.isPlaying && currentBeatIndex === b
+                      ? b === 0
+                        ? '#EF4444'
+                        : accent
+                      : '#242428',
+                }}
+              />
+            ))}
+          </div>
         </div>
       </div>
 
@@ -271,7 +321,7 @@ export function ProDeckUnit({
   const JogAndTransportPanel = (
     <div
       className={`${
-        expanded ? 'w-[210px]' : 'w-[178px]'
+        expanded ? 'w-full sm:w-[210px]' : 'w-full sm:w-[178px]'
       } shrink-0 bg-[#0B0B0C] border border-[#242428] rounded p-2.5 flex flex-col items-center justify-between gap-2`}
     >
       <div className="w-full flex items-center justify-between text-[10px] font-mono-tabular">
@@ -290,9 +340,28 @@ export function ProDeckUnit({
       {/* Platter + Vertical Pitch */}
       <div className={`flex items-center gap-3 ${side === 'right' ? 'flex-row-reverse' : ''}`}>
         <div
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture(e.pointerId);
+            jogDragXRef.current = e.clientX;
+          }}
+          onPointerMove={(e) => {
+            if (jogDragXRef.current === null) return;
+            const dx = e.clientX - jogDragXRef.current;
+            if (Math.abs(dx) >= 4) {
+              onNudge(dx * 0.04);
+              jogDragXRef.current = e.clientX;
+            }
+          }}
+          onPointerUp={(e) => {
+            if (jogDragXRef.current !== null) {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+              jogDragXRef.current = null;
+            }
+          }}
+          title="Arrastra izquierda/derecha para hacer nudge / scrub"
           className={`${
             expanded ? 'w-32 h-32' : 'w-24 h-24'
-          } rounded-full border-2 border-[#242428] bg-[#141416] flex items-center justify-center shadow-inner`}
+          } rounded-full border-2 border-[#242428] bg-[#141416] flex items-center justify-center shadow-inner cursor-ew-resize touch-none select-none`}
         >
           <motion.div
             animate={{ rotate: deck.isPlaying ? 360 : 0 }}

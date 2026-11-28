@@ -10,6 +10,8 @@ interface CenterMixerProps {
   crossfaderCurve: CrossfaderCurve;
   meter: MasterMeter;
   channelLevels?: Partial<Record<DeckId, number>>;
+  autoMixActive?: boolean;
+  onAutoMix?: () => void;
   onEqChange: (id: DeckId, band: 'eqLow' | 'eqMid' | 'eqHigh', val: number) => void;
   onToggleKill: (id: DeckId, band: 'killLow' | 'killMid' | 'killHigh') => void;
   onFilterChange: (id: DeckId, val: number) => void;
@@ -25,6 +27,8 @@ export function CenterMixer({
   crossfaderCurve,
   meter,
   channelLevels = {},
+  autoMixActive = false,
+  onAutoMix,
   onEqChange,
   onToggleKill,
   onFilterChange,
@@ -121,8 +125,8 @@ export function CenterMixer({
   const activeSegments = Math.round(Math.min(1, meter.peak) * meterSegments);
 
   return (
-    <section className="bg-[#141416] border border-[#242428] rounded p-2 flex flex-col justify-between gap-2 shrink-0">
-      <div className="flex items-stretch justify-center gap-1.5 flex-1">
+    <section className="bg-[#141416] border border-[#242428] rounded p-2 flex flex-col justify-between gap-2 shrink-0 max-w-full">
+      <div className="flex items-stretch justify-start sm:justify-center gap-1.5 flex-1 overflow-x-auto pb-1">
         {leftChannels.map(renderChannelStrip)}
 
         {/* Central Master VU Meter */}
@@ -158,21 +162,37 @@ export function CenterMixer({
       <div className="bg-[#0B0B0C] border border-[#242428] rounded p-2 flex flex-col gap-1.5">
         <div className="flex items-center justify-between text-[10px]">
           <span className="font-mono-tabular text-[#F5F5F7]">A/C</span>
-          <div className="flex items-center border border-[#242428] rounded overflow-hidden">
-            {(['smooth', 'sharp'] as const).map((curve) => (
+          <div className="flex items-center gap-1">
+            <div className="flex items-center border border-[#242428] rounded overflow-hidden">
+              {(['smooth', 'sharp'] as const).map((curve) => (
+                <button
+                  key={curve}
+                  type="button"
+                  onClick={() => onCrossfaderCurveChange(curve)}
+                  className={`px-2 py-0.5 text-[9px] cursor-pointer ${
+                    crossfaderCurve === curve
+                      ? 'bg-[#1B1B1F] text-[#F5F5F7]'
+                      : 'bg-[#0B0B0C] text-[#8E8E93]'
+                  }`}
+                >
+                  {curve === 'smooth' ? 'Suave' : 'Corte'}
+                </button>
+              ))}
+            </div>
+            {onAutoMix && (
               <button
-                key={curve}
                 type="button"
-                onClick={() => onCrossfaderCurveChange(curve)}
-                className={`px-2 py-0.5 text-[9px] cursor-pointer ${
-                  crossfaderCurve === curve
-                    ? 'bg-[#1B1B1F] text-[#F5F5F7]'
-                    : 'bg-[#0B0B0C] text-[#8E8E93]'
+                onClick={onAutoMix}
+                className={`px-2 py-0.5 rounded border text-[9px] font-semibold cursor-pointer ${
+                  autoMixActive
+                    ? 'border-[#10B981] bg-[#10B981]/20 text-[#10B981]'
+                    : 'border-[#242428] bg-[#0B0B0C] text-[#8E8E93] hover:text-[#F5F5F7]'
                 }`}
+                title="Transición automática suave de 8s entre Deck A y Deck B"
               >
-                {curve === 'smooth' ? 'Suave' : 'Corte'}
+                {autoMixActive ? 'MIX…' : 'AUTO'}
               </button>
-            ))}
+            )}
           </div>
           <span className="font-mono-tabular text-[#F59E0B]">B/D</span>
         </div>

@@ -43,6 +43,9 @@ export interface MasterMeter {
 
 interface DeckAudioGraph {
   inputGain: GainNode;
+  stemLowFilter: BiquadFilterNode;
+  stemMidFilter: BiquadFilterNode;
+  stemHighFilter: BiquadFilterNode;
   lowFilter: BiquadFilterNode;
   midFilter: BiquadFilterNode;
   highFilter: BiquadFilterNode;
@@ -122,6 +125,20 @@ export class KueAudioEngine {
     const ctx = this.ctx;
 
     const inputGain = ctx.createGain();
+
+    const stemLowFilter = ctx.createBiquadFilter();
+    stemLowFilter.type = 'lowshelf';
+    stemLowFilter.frequency.value = 180;
+
+    const stemMidFilter = ctx.createBiquadFilter();
+    stemMidFilter.type = 'peaking';
+    stemMidFilter.frequency.value = 1100;
+    stemMidFilter.Q.value = 0.7;
+
+    const stemHighFilter = ctx.createBiquadFilter();
+    stemHighFilter.type = 'highshelf';
+    stemHighFilter.frequency.value = 3500;
+
     const lowFilter = ctx.createBiquadFilter();
     lowFilter.type = 'lowshelf';
     lowFilter.frequency.value = 250;
@@ -144,7 +161,10 @@ export class KueAudioEngine {
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 256;
 
-    inputGain.connect(lowFilter);
+    inputGain.connect(stemLowFilter);
+    stemLowFilter.connect(stemMidFilter);
+    stemMidFilter.connect(stemHighFilter);
+    stemHighFilter.connect(lowFilter);
     lowFilter.connect(midFilter);
     midFilter.connect(highFilter);
     highFilter.connect(bipolarFilter);
@@ -155,6 +175,9 @@ export class KueAudioEngine {
 
     this.graphs.set(id, {
       inputGain,
+      stemLowFilter,
+      stemMidFilter,
+      stemHighFilter,
       lowFilter,
       midFilter,
       highFilter,
@@ -210,11 +233,15 @@ export class KueAudioEngine {
     return this.extractWaveformPeaks(buffer, 180);
   }
 
-  public async loadAudioUrl(id: DeckId, url: string, keyLock = true): Promise<{ durationSec: number; peaks: number[] }> {
+  public async loadAudioUrl(
+    id: DeckId,
+    url: string,
+    keyLock = true
+  ): Promise<{ durationSec: number; peaks: number[]; error?: string }> {
     await this.init();
     const ctx = this.ctx!;
     const graph = this.graphs.get(id);
-    if (!graph) return { durationSec: 0, peaks: [] };
+    if (!graph) return { durationSec: 0, peaks: [], error: 'Deck no inicializado' };
 
     this.stopDeckSource(id);
 
@@ -230,9 +257,24 @@ export class KueAudioEngine {
     graph.mediaSource = mediaSource;
     graph.audioBuffer = null;
 
-    await new Promise<void>((resolve) => {
-      audio.addEventListener('loadedmetadata', () => resolve(), { once: true });
-      audio.addEventListener('error', () => resolve(), { once: true });
+    const loadError = await new Promise<string | undefined>((resolve) => {
+      const timeout = setTimeout(() => resolve('Tiempo de espera agotado al cargar audio'), 12000);
+      audio.addEventListener(
+        'loadedmetadata',
+        () => {
+          clearTimeout(timeout);
+          resolve(undefined);
+        },
+        { once: true }
+      );
+      audio.addEventListener(
+        'error',
+        () => {
+          clearTimeout(timeout);
+          resolve('No se pudo cargar el stream de audio (CORS o red)');
+        },
+        { once: true }
+      );
     });
 
     const durationSec = Number.isFinite(audio.duration) ? audio.duration : 180;
@@ -241,7 +283,18 @@ export class KueAudioEngine {
       return Number(v.toFixed(3));
     });
 
-    return { durationSec, peaks: syntheticPeaks };
+    return { durationSec, peaks: syntheticPeaks, error: loadError };
+  }
+
+  public async decodeLocalFilePeaks(file: File): Promise<number[]> {
+    try {
+      await this.init();
+      const arr = await file.arrayBuffer();
+      const decoded = await this.ctx!.decodeAudioData(arr);
+      return this.extractWaveformPeaks(decoded, 180);
+    } catch {
+      return [];
+    }
   }
 
   public play(id: DeckId, pitchPercent = 0, keyLock = true): void {
@@ -360,16 +413,18 @@ export class KueAudioEngine {
     if (!graph || !this.ctx) return;
     const t = this.ctx.currentTime;
     if (!active) {
-      graph.inputGain.gain.setTargetAtTime(1, t, 0.02);
+      graph.stemLowFilter.gain.setTargetAtTime(0, t, 0.02);
+      graph.stemMidFilter.gain.setTargetAtTime(0, t, 0.02);
+      graph.stemHighFilter.gain.setTargetAtTime(0, t, 0.02);
       return;
     }
-    // Web Audio real-time stem band approximation when native ONNX sidecar is not active
-    const bassDb = (stems.bass - 1) * 24;
-    const vocalDb = (stems.vocals - 1) * 20;
-    const highDb = ((stems.drums + stems.other) / 2 - 1) * 20;
-    graph.lowFilter.gain.setTargetAtTime(bassDb, t, 0.02);
-    graph.midFilter.gain.setTargetAtTime(vocalDb, t, 0.02);
-    graph.highFilter.gain.setTargetAtTime(highDb, t, 0.02);
+    // Dedicated Stem DSP filters (independent from 3-band channel EQ)
+    const bassDb = (stems.bass - 1) * 26;
+    const vocalDb = (stems.vocals - 1) * 22;
+    const highDb = ((stems.drums + stems.other) / 2 - 1) * 22;
+    graph.stemLowFilter.gain.setTargetAtTime(bassDb, t, 0.02);
+    graph.stemMidFilter.gain.setTargetAtTime(vocalDb, t, 0.02);
+    graph.stemHighFilter.gain.setTargetAtTime(highDb, t, 0.02);
   }
 
   public setDeckEq(
