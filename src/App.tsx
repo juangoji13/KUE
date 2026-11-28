@@ -193,7 +193,13 @@ export default function App() {
   const loadTrackToDeck = useCallback(async (deckId: DeckId, track: TrackSearchResult) => {
     setAudioError(null);
     await audioEngine.init();
-    const resolvedUrl = await resolveTrackAudioPath(track);
+    let resolvedUrl: string | null = null;
+    try {
+      resolvedUrl = await resolveTrackAudioPath(track);
+    } catch (err) {
+      setAudioError(`Deck ${deckId}: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
     let peaks: number[] = [];
     let durationSec = track.durationSec || 32;
 

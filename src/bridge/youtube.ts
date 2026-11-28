@@ -48,23 +48,23 @@ export async function searchYoutubeTracks(query: string): Promise<TrackSearchRes
   if (!query.trim()) return DEMO_CRATE;
 
   if (isTauriRuntime()) {
-    const { invoke } = await import('@tauri-apps/api/core');
-    const raw = await invoke<unknown>('search_youtube', { query, limit: 12 });
-    return parseYoutubeResults(raw);
-  }
-
-  // Vercel Serverless Edge API route for Web version
-  try {
-    const res = await fetch(`/api/youtube-search?q=${encodeURIComponent(query)}`);
-    if (res.ok) {
-      const raw = (await res.json()) as unknown;
-      return parseYoutubeResults(raw);
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const raw = await invoke<unknown>('search_youtube', { query, limit: 12 });
+      const parsed = parseYoutubeResults(raw);
+      if (parsed.length > 0) return parsed;
+    } catch {
+      // Fallback to Vercel Edge /api/youtube-search if yt-dlp sidecar is missing
     }
-  } catch {
-    // network error handled honestly by caller
   }
 
-  return [];
+  // Vercel Serverless Edge API route (works both in Web and inside Tauri .exe)
+  const res = await fetch(`/api/youtube-search?q=${encodeURIComponent(query)}`);
+  if (!res.ok) {
+    throw new Error(`Error al buscar en YouTube (${res.status})`);
+  }
+  const raw = (await res.json()) as unknown;
+  return parseYoutubeResults(raw);
 }
 
 export async function resolveTrackAudioPath(track: TrackSearchResult): Promise<string | null> {
@@ -82,8 +82,15 @@ export async function resolveTrackAudioPath(track: TrackSearchResult): Promise<s
     targetYoutubeId = matches[0].externalId;
   }
 
-  const localPath = await invoke<string>('resolve_youtube_audio', {
-    externalId: targetYoutubeId,
-  });
-  return convertFileSrc(localPath);
+  try {
+    const localPath = await invoke<string>('resolve_youtube_audio', {
+      externalId: targetYoutubeId,
+    });
+    return convertFileSrc(localPath);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `No se pudo descargar audio de YouTube (${msg}). Verifica que yt-dlp y ffmpeg estén instalados.`
+    );
+  }
 }
